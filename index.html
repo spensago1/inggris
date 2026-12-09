@@ -206,6 +206,17 @@
       <!-- Right: Student Profile Pill + Theme Toggle -->
       <div class="flex items-center gap-2 shrink-0">
         <button
+          id="audioMasterToggleBtn"
+          onclick="toggleAudioSystem()"
+          aria-label="Aktifkan atau Matikan Audio"
+          title="Status Audio & Suara"
+          class="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-400/30 text-xs font-bold transition active:scale-95"
+        >
+          <i id="audioMasterIcon" data-lucide="volume-2" class="w-4 h-4"></i>
+          <span id="audioMasterLabel" class="hidden xl:inline">Audio Aktif</span>
+        </button>
+
+        <button
           onclick="openStudentModal()"
           class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 transition text-left"
           title="Pengaturan Identitas Siswa"
@@ -241,15 +252,26 @@
           id="mobileSearchInput"
           type="text"
           oninput="handleGlobalSearch(this.value)"
+          onfocus="handleGlobalSearch(this.value)"
           placeholder="Cari materi Bahasa Inggris..."
-          class="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg bg-white/10 text-white placeholder-sky-200/70 border border-white/10 focus:border-orange-400 outline-none"
+          class="w-full pl-9 pr-8 py-1.5 text-xs rounded-lg bg-white/10 text-white placeholder-sky-200/70 border border-white/10 focus:border-orange-400 outline-none"
         />
+        <button
+          id="clearMobileSearchBtn"
+          onclick="clearGlobalSearch()"
+          title="Bersihkan pencarian"
+          class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 text-sky-200 hover:text-orange-400"
+        >
+          <i data-lucide="x-circle" class="w-3.5 h-3.5"></i>
+        </button>
       </div>
+      <!-- Mobile Search Dropdown -->
+      <div id="mobileSearchDropdown" class="hidden mt-1.5 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 rounded-xl shadow-float border border-slate-200 dark:border-slate-700 max-h-72 overflow-y-auto z-50 p-1.5"></div>
     </div>
   </header>
 
   <!-- Main Shell: Sidebar + Content Area -->
-  <div class="flex min-h-[calc(100vh-4rem)] relative">
+  <div class="flex min-h-[calc(100vh-4rem)] relative pt-11 md:pt-0">
     <!-- Left Navigation Sidebar -->
     <aside
       id="mainSidebar"
@@ -2088,33 +2110,17 @@
     function createInitialState() {
       return {
         darkMode: false,
+        audioEnabled: true,
         activeStudent: {
           name: 'Siswa SMPN 1 Tlogomulyo',
           grade: 'VII',
-          absen: '',
+          absen: '-',
         },
-        studentsData: {
-          'VII::siswa smpn 1 tlogomulyo': {
-            name: 'Siswa SMPN 1 Tlogomulyo',
-            grade: 'VII',
-            absen: '-',
-            completedChapters: [],
-            writingDrafts: {},
-            quizAttempts: [],
-            assessmentResults: [],
-            draftAnswers: {},
-          },
-        },
+        studentsData: {},
         adminDocs: JSON.parse(JSON.stringify(DEFAULT_ADMIN_DOCS)),
         teachers: JSON.parse(JSON.stringify(DEFAULT_TEACHERS)),
         documentation: JSON.parse(JSON.stringify(DEFAULT_DOCS_GALLERY)),
       };
-    }
-
-    function getStudentKey(name, grade) {
-      const cleanName = (name || 'Siswa Tamu').trim() || 'Siswa Tamu';
-      const cleanGrade = ['VII', 'VIII', 'IX'].includes(grade) ? grade : 'VII';
-      return `${cleanGrade}::${cleanName.toLowerCase()}`;
     }
 
     function loadState() {
@@ -2122,18 +2128,19 @@
         const raw = localStorage.getItem(STORAGE_KEY);
         if (!raw) return createInitialState();
         const parsed = JSON.parse(raw);
-        const init = createInitialState();
         return {
-          ...init,
+          ...createInitialState(),
           ...parsed,
-          activeStudent: { ...init.activeStudent, ...(parsed.activeStudent || {}) },
-          studentsData: parsed.studentsData || init.studentsData,
-          adminDocs: Array.isArray(parsed.adminDocs) && parsed.adminDocs.length ? parsed.adminDocs : init.adminDocs,
-          // Always ensure updated teacher photos & documentation photos are present
-          teachers: init.teachers,
-          documentation: init.documentation,
+          activeStudent: {
+            ...createInitialState().activeStudent,
+            ...(parsed.activeStudent || {}),
+          },
+          studentsData: parsed.studentsData || {},
+          adminDocs: Array.isArray(parsed.adminDocs) && parsed.adminDocs.length ? parsed.adminDocs : JSON.parse(JSON.stringify(DEFAULT_ADMIN_DOCS)),
+          teachers: Array.isArray(parsed.teachers) && parsed.teachers.length ? parsed.teachers : JSON.parse(JSON.stringify(DEFAULT_TEACHERS)),
+          documentation: Array.isArray(parsed.documentation) && parsed.documentation.length ? parsed.documentation : JSON.parse(JSON.stringify(DEFAULT_DOCS_GALLERY)),
         };
-      } catch (err) {
+      } catch (e) {
         return createInitialState();
       }
     }
@@ -2143,38 +2150,47 @@
     function saveState() {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-      } catch (err) {
-        showToast('Gagal menyimpan data ke penyimpanan lokal browser.', 'error');
+      } catch (e) {
+        // Ignore storage quota errors
       }
     }
 
+    function getStudentKey(name, grade) {
+      return `${String(grade || 'VII').trim()}__${String(name || 'Siswa Tamu').trim().toLowerCase()}`;
+    }
+
     function ensureCurrentStudentRecord() {
-      const key = getStudentKey(appState.activeStudent.name, appState.activeStudent.grade);
+      const { name, grade, absen } = appState.activeStudent;
+      const key = getStudentKey(name, grade);
       if (!appState.studentsData[key]) {
         appState.studentsData[key] = {
-          name: appState.activeStudent.name.trim() || 'Siswa Tamu',
-          grade: appState.activeStudent.grade || 'VII',
-          absen: appState.activeStudent.absen || '-',
+          name: name || 'Siswa Tamu',
+          grade: grade || 'VII',
+          absen: absen || '-',
           completedChapters: [],
           writingDrafts: {},
           quizAttempts: [],
           assessmentResults: [],
           draftAnswers: {},
         };
+        saveState();
       } else {
-        appState.studentsData[key].name = appState.activeStudent.name.trim() || appState.studentsData[key].name;
-        appState.studentsData[key].grade = appState.activeStudent.grade || appState.studentsData[key].grade;
-        if (appState.activeStudent.absen !== undefined && appState.activeStudent.absen !== '') {
-          appState.studentsData[key].absen = appState.activeStudent.absen;
-        }
+        appState.studentsData[key].name = name || appState.studentsData[key].name;
+        appState.studentsData[key].grade = grade || appState.studentsData[key].grade;
+        appState.studentsData[key].absen = absen || appState.studentsData[key].absen || '-';
+        appState.studentsData[key].completedChapters = appState.studentsData[key].completedChapters || [];
+        appState.studentsData[key].writingDrafts = appState.studentsData[key].writingDrafts || {};
+        appState.studentsData[key].quizAttempts = appState.studentsData[key].quizAttempts || [];
+        appState.studentsData[key].assessmentResults = appState.studentsData[key].assessmentResults || [];
+        appState.studentsData[key].draftAnswers = appState.studentsData[key].draftAnswers || {};
       }
       return appState.studentsData[key];
     }
 
-    let runtimeUI = {
+    const runtimeUI = {
       route: 'dashboard',
       selectedGrade: 'VII',
-      selectedChapterId: null,
+      selectedChapterId: 'vii-ch0',
       quizStarted: false,
       quizIndex: 0,
       quizSelections: {},
@@ -2186,51 +2202,52 @@
       assessSubmittedResult: null,
       lightboxIndex: 0,
       filterGrade: 'ALL',
-      filterSearch: '',
       filterChapter: 'ALL',
       filterStatus: 'ALL',
+      filterSearch: '',
     };
 
     let progressChartInstance = null;
 
-    /**
-     * =====================================================================
-     * UI HELPERS: TOAST, MODAL, THEME, SIDEBAR, SPEECH
-     * =====================================================================
-     */
-    function showToast(message, type = 'success') {
-      const container = document.getElementById('toastContainer');
-      if (!container) return;
-      const colors = {
-        success: 'bg-emerald-600 text-white border-emerald-500',
-        error: 'bg-rose-600 text-white border-rose-500',
-        info: 'bg-navy-900 text-white border-sky-400/40',
-        warning: 'bg-amber-600 text-white border-amber-400',
-      };
-      const toast = document.createElement('div');
-      toast.className = `pointer-events-auto flex items-center justify-between gap-3 px-4 py-3 rounded-xl shadow-float border text-xs sm:text-sm font-semibold animate-view ${colors[type] || colors.info}`;
-      toast.innerHTML = `
-        <span>${escapeHtml(message)}</span>
-        <button onclick="this.parentElement.remove()" class="text-white/80 hover:text-white font-bold">✕</button>
-      `;
-      container.appendChild(toast);
-      setTimeout(() => {
-        if (toast.parentElement) toast.remove();
-      }, 3600);
-    }
-
     function escapeHtml(str) {
-      return String(str || '')
+      return String(str ?? '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
 
-    function openModal(htmlContent) {
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      if (!container) return;
+
+      const styles = {
+        success: 'bg-emerald-600 text-white border-emerald-400/40',
+        warning: 'bg-amber-500 text-navy-950 border-amber-300/50',
+        error: 'bg-rose-600 text-white border-rose-400/40',
+        info: 'bg-navy-900 text-white border-sky-400/30',
+      };
+
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto px-4 py-3 rounded-2xl shadow-float border text-xs font-bold flex items-center justify-between gap-3 transition-all duration-300 ${styles[type] || styles.info}`;
+      toast.innerHTML = `
+        <span>${escapeHtml(message)}</span>
+        <button onclick="this.parentElement.remove()" class="opacity-80 hover:opacity-100 shrink-0">✕</button>
+      `;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-x-4');
+        setTimeout(() => toast.remove(), 300);
+      }, 3400);
+    }
+
+    function openModal(innerHtml) {
       const backdrop = document.getElementById('modalBackdrop');
       const card = document.getElementById('modalCard');
-      card.innerHTML = htmlContent;
+      if (!backdrop || !card) return;
+      card.innerHTML = innerHtml;
       backdrop.classList.remove('hidden');
       backdrop.classList.add('flex');
       refreshIcons();
@@ -2238,12 +2255,22 @@
 
     function closeModal() {
       const backdrop = document.getElementById('modalBackdrop');
+      const card = document.getElementById('modalCard');
+      if (!backdrop || !card) return;
       backdrop.classList.add('hidden');
       backdrop.classList.remove('flex');
+      card.innerHTML = '';
     }
 
     document.getElementById('modalBackdrop').addEventListener('click', (e) => {
       if (e.target.id === 'modalBackdrop') closeModal();
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeModal();
+        stopAllAudio();
+      }
     });
 
     function applyTheme() {
@@ -2253,16 +2280,16 @@
       } else {
         htmlEl.classList.remove('dark');
       }
-      if (runtimeUI.route === 'progress') {
-        renderProgressChart();
-      }
     }
 
     function toggleDarkMode() {
       appState.darkMode = !appState.darkMode;
       saveState();
       applyTheme();
-      showToast(appState.darkMode ? 'Mode Gelap aktif' : 'Mode Terang aktif', 'info');
+      if (runtimeUI.route === 'progress') {
+        setTimeout(() => renderProgressChart(), 50);
+      }
+      showToast(appState.darkMode ? 'Mode Gelap diaktifkan.' : 'Mode Terang diaktifkan.', 'info');
     }
 
     function toggleSidebar(forceState) {
@@ -2280,20 +2307,262 @@
       }
     }
 
-    function speakEnglish(text) {
+    /**
+     * =====================================================================
+     * ENHANCED AUDIO ENGINE (WEB AUDIO SFX + ROBUST TEXT-TO-SPEECH)
+     * =====================================================================
+     */
+    let audioCtx = null;
+    let cachedEnglishVoices = [];
+    let currentUtterance = null;
+    let dialoguePlaybackToken = 0;
+
+    function getAudioContext() {
+      try {
+        if (!audioCtx) {
+          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          if (AudioContextClass) audioCtx = new AudioContextClass();
+        }
+        if (audioCtx && audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+      } catch (e) {
+        // Ignore if Web Audio is blocked
+      }
+      return audioCtx;
+    }
+
+    function loadEnglishVoices() {
+      if (!('speechSynthesis' in window)) return [];
+      const allVoices = window.speechSynthesis.getVoices() || [];
+      cachedEnglishVoices = allVoices.filter((v) => v.lang && v.lang.toLowerCase().startsWith('en'));
+      return cachedEnglishVoices;
+    }
+
+    if ('speechSynthesis' in window) {
+      loadEnglishVoices();
+      window.speechSynthesis.onvoiceschanged = loadEnglishVoices;
+    }
+
+    function updateAudioMasterUI() {
+      const btn = document.getElementById('audioMasterToggleBtn');
+      const icon = document.getElementById('audioMasterIcon');
+      const label = document.getElementById('audioMasterLabel');
+      if (!btn) return;
+
+      if (appState.audioEnabled !== false) {
+        btn.className = 'flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-400/30 text-xs font-bold transition active:scale-95';
+        if (icon) icon.setAttribute('data-lucide', 'volume-2');
+        if (label) label.textContent = 'Audio Aktif';
+      } else {
+        btn.className = 'flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-slate-300 border border-white/15 text-xs font-bold transition active:scale-95';
+        if (icon) icon.setAttribute('data-lucide', 'volume-x');
+        if (label) label.textContent = 'Audio Nonaktif';
+      }
+      refreshIcons();
+    }
+
+    function toggleAudioSystem() {
+      appState.audioEnabled = appState.audioEnabled === false ? true : false;
+      saveState();
+      updateAudioMasterUI();
+      if (appState.audioEnabled) {
+        getAudioContext();
+        playSfx('click');
+        speakEnglish('Audio is enabled. Ready to learn English!');
+        showToast('Semua fitur audio & pelafalan suara telah diaktifkan.', 'success');
+      } else {
+        stopAllAudio();
+        showToast('Audio dinonaktifkan sementara.', 'info');
+      }
+    }
+
+    function stopAllAudio() {
+      dialoguePlaybackToken++;
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    }
+
+    function playSfx(type = 'click') {
+      if (appState.audioEnabled === false) return;
+      const ctx = getAudioContext();
+      if (!ctx) return;
+
+      try {
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+
+        if (type === 'click') {
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(520, now);
+          osc.frequency.exponentialRampToValueAtTime(760, now + 0.06);
+          gain.gain.setValueAtTime(0.08, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+          osc.start(now);
+          osc.stop(now + 0.075);
+        } else if (type === 'select') {
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(440, now);
+          osc.frequency.exponentialRampToValueAtTime(660, now + 0.08);
+          gain.gain.setValueAtTime(0.1, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+          osc.start(now);
+          osc.stop(now + 0.095);
+        } else if (type === 'success') {
+          const notes = [523.25, 659.25, 783.99, 1046.5];
+          notes.forEach((freq, idx) => {
+            const o = ctx.createOscillator();
+            const g = ctx.createGain();
+            o.type = 'triangle';
+            o.connect(g);
+            g.connect(ctx.destination);
+            const t = now + idx * 0.09;
+            o.frequency.setValueAtTime(freq, t);
+            g.gain.setValueAtTime(0.12, t);
+            g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+            o.start(t);
+            o.stop(t + 0.23);
+          });
+        } else if (type === 'complete') {
+          const notes = [587.33, 739.99, 880, 1174.66];
+          notes.forEach((freq, idx) => {
+            const o = ctx.createOscillator();
+            const g = ctx.createGain();
+            o.type = 'sine';
+            o.connect(g);
+            g.connect(ctx.destination);
+            const t = now + idx * 0.08;
+            o.frequency.setValueAtTime(freq, t);
+            g.gain.setValueAtTime(0.13, t);
+            g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+            o.start(t);
+            o.stop(t + 0.26);
+          });
+        }
+      } catch (e) {
+        // Ignore audio scheduling errors
+      }
+    }
+
+    function encodeSpeechAttr(text) {
+      return encodeURIComponent(String(text || ''));
+    }
+
+    function speakFromEncoded(encodedText, rate = 0.92, pitch = 1.0) {
+      speakEnglish(decodeURIComponent(encodedText), rate, pitch);
+    }
+
+    function speakEnglish(text, rate = 0.92, pitch = 1.0) {
+      if (appState.audioEnabled === false) {
+        appState.audioEnabled = true;
+        saveState();
+        updateAudioMasterUI();
+      }
+      getAudioContext();
+
       try {
         if (!('speechSynthesis' in window)) {
           showToast('Browser ini belum mendukung fitur pengucapan suara otomatis.', 'info');
           return;
         }
+        dialoguePlaybackToken++;
         window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(text);
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
+
+        const cleanText = String(text || '').replace(/["“”]/g, '').trim();
+        if (!cleanText) return;
+
+        const utter = new SpeechSynthesisUtterance(cleanText);
+        currentUtterance = utter;
+
+        const voices = cachedEnglishVoices.length ? cachedEnglishVoices : loadEnglishVoices();
+        const preferredVoice =
+          voices.find((v) => /en-US/i.test(v.lang) && /Google|Natural|Jenny|Aria|Samantha|Microsoft/i.test(v.name)) ||
+          voices.find((v) => /en-US/i.test(v.lang)) ||
+          voices[0];
+
+        if (preferredVoice) {
+          utter.voice = preferredVoice;
+        }
         utter.lang = 'en-US';
-        utter.rate = 0.92;
+        utter.rate = rate;
+        utter.pitch = pitch;
+        utter.volume = 1.0;
+
+        utter.onend = () => {
+          currentUtterance = null;
+        };
+        utter.onerror = () => {
+          currentUtterance = null;
+        };
+
         window.speechSynthesis.speak(utter);
-      } catch {
+      } catch (err) {
         showToast('Audio pelafalan tidak tersedia pada perangkat ini.', 'info');
       }
+    }
+
+    function speakDialogueByChapter(gradeKey, chapterId) {
+      const ch = CURRICULUM[gradeKey]?.chapters.find((c) => c.id === chapterId);
+      if (!ch || !ch.dialogue || !ch.dialogue.length) return;
+
+      if (appState.audioEnabled === false) {
+        appState.audioEnabled = true;
+        saveState();
+        updateAudioMasterUI();
+      }
+      getAudioContext();
+
+      if (!('speechSynthesis' in window)) {
+        showToast('Browser ini belum mendukung fitur pengucapan suara otomatis.', 'info');
+        return;
+      }
+
+      window.speechSynthesis.cancel();
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+      }
+
+      const token = ++dialoguePlaybackToken;
+      const voices = cachedEnglishVoices.length ? cachedEnglishVoices : loadEnglishVoices();
+      const voiceA = voices[0] || null;
+      const voiceB = voices.length > 1 ? voices[1] : voiceA;
+
+      let idx = 0;
+      function speakNextLine() {
+        if (token !== dialoguePlaybackToken || idx >= ch.dialogue.length) return;
+        const turn = ch.dialogue[idx];
+        const utter = new SpeechSynthesisUtterance(turn.line.replace(/["“”]/g, ''));
+        currentUtterance = utter;
+        utter.lang = 'en-US';
+        utter.rate = 0.92;
+        utter.pitch = idx % 2 === 0 ? 1.06 : 0.94;
+        if (idx % 2 === 0 && voiceA) utter.voice = voiceA;
+        if (idx % 2 === 1 && voiceB) utter.voice = voiceB;
+
+        utter.onend = () => {
+          idx++;
+          if (token === dialoguePlaybackToken && idx < ch.dialogue.length) {
+            setTimeout(speakNextLine, 260);
+          }
+        };
+        utter.onerror = () => {
+          idx++;
+          if (token === dialoguePlaybackToken && idx < ch.dialogue.length) {
+            speakNextLine();
+          }
+        };
+        window.speechSynthesis.speak(utter);
+      }
+
+      speakNextLine();
+      showToast('Memutar audio percakapan...', 'info');
     }
 
     function refreshIcons() {
@@ -2365,6 +2634,8 @@
     }
 
     function navigateTo(route, params = {}) {
+      stopAllAudio();
+      playSfx('click');
       clearAssessmentTimer();
       runtimeUI.route = route;
 
@@ -2486,16 +2757,23 @@
      */
     function handleGlobalSearch(query) {
       const dropdown = document.getElementById('globalSearchDropdown');
+      const mobileDropdown = document.getElementById('mobileSearchDropdown');
       const clearBtn = document.getElementById('clearSearchBtn');
+      const clearMobileBtn = document.getElementById('clearMobileSearchBtn');
       const q = (query || '').trim().toLowerCase();
 
-      if (clearBtn) {
-        clearBtn.classList.toggle('hidden', q.length === 0);
-      }
+      if (clearBtn) clearBtn.classList.toggle('hidden', q.length === 0);
+      if (clearMobileBtn) clearMobileBtn.classList.toggle('hidden', q.length === 0);
 
       if (!q) {
-        dropdown.classList.add('hidden');
-        dropdown.innerHTML = '';
+        if (dropdown) {
+          dropdown.classList.add('hidden');
+          dropdown.innerHTML = '';
+        }
+        if (mobileDropdown) {
+          mobileDropdown.classList.add('hidden');
+          mobileDropdown.innerHTML = '';
+        }
         return;
       }
 
@@ -2519,10 +2797,10 @@
         }
       });
 
-      if (matches.length === 0) {
-        dropdown.innerHTML = `<p class="p-3 text-xs text-slate-500 dark:text-slate-400 text-center">Tidak ditemukan materi untuk "<strong>${escapeHtml(query)}</strong>".</p>`;
-      } else {
-        dropdown.innerHTML = `
+      const htmlResult =
+        matches.length === 0
+          ? `<p class="p-3 text-xs text-slate-500 dark:text-slate-400 text-center">Tidak ditemukan materi untuk "<strong>${escapeHtml(query)}</strong>".</p>`
+          : `
           <div class="px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">Hasil Pencarian (${matches.length})</div>
           ${matches
             .slice(0, 8)
@@ -2542,27 +2820,43 @@
             )
             .join('')}
         `;
-      }
 
-      dropdown.classList.remove('hidden');
+      if (dropdown) {
+        dropdown.innerHTML = htmlResult;
+        dropdown.classList.remove('hidden');
+      }
+      if (mobileDropdown) {
+        mobileDropdown.innerHTML = htmlResult;
+        mobileDropdown.classList.remove('hidden');
+      }
     }
 
     function selectSearchResult(grade, chapterId) {
-      document.getElementById('globalSearchDropdown').classList.add('hidden');
+      const dropdown = document.getElementById('globalSearchDropdown');
+      const mobileDropdown = document.getElementById('mobileSearchDropdown');
+      if (dropdown) dropdown.classList.add('hidden');
+      if (mobileDropdown) mobileDropdown.classList.add('hidden');
       navigateTo('chapter', { grade, chapterId });
     }
 
     function clearGlobalSearch() {
       const inp = document.getElementById('globalSearchInput');
+      const mobInp = document.getElementById('mobileSearchInput');
       if (inp) inp.value = '';
+      if (mobInp) mobInp.value = '';
       handleGlobalSearch('');
     }
 
     document.addEventListener('click', (e) => {
       const dropdown = document.getElementById('globalSearchDropdown');
       const input = document.getElementById('globalSearchInput');
+      const mobileDropdown = document.getElementById('mobileSearchDropdown');
+      const mobileInput = document.getElementById('mobileSearchInput');
       if (dropdown && input && !dropdown.contains(e.target) && e.target !== input) {
         dropdown.classList.add('hidden');
+      }
+      if (mobileDropdown && mobileInput && !mobileDropdown.contains(e.target) && e.target !== mobileInput) {
+        mobileDropdown.classList.add('hidden');
       }
     });
 
@@ -2778,7 +3072,7 @@
             <div class="bg-gradient-to-br from-orange-500 to-amber-500 text-white rounded-2xl p-5 shadow-card">
               <div class="flex items-center justify-between mb-2">
                 <span class="text-[11px] font-extrabold uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full">Motivational Quote</span>
-                <button onclick="speakEnglish(${JSON.stringify(quote.en)})" title="Dengarkan pengucapan" class="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 transition">
+                <button onclick="speakFromEncoded('${encodeSpeechAttr(quote.en)}')" title="Dengarkan pengucapan" class="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 transition active:scale-95">
                   <i data-lucide="volume-2" class="w-4 h-4"></i>
                 </button>
               </div>
@@ -2789,7 +3083,7 @@
             <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-card border border-slate-100 dark:border-slate-800">
               <div class="flex items-center justify-between mb-2">
                 <span class="text-[11px] font-extrabold uppercase tracking-wider text-sky-600 dark:text-sky-400">Vocabulary of the Day</span>
-                <button onclick="speakEnglish(${JSON.stringify(votd.word + '. ' + votd.example)})" title="Dengarkan pelafalan" class="p-1.5 rounded-lg bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300 hover:bg-sky-200 transition">
+                <button onclick="speakFromEncoded('${encodeSpeechAttr(votd.word + '. ' + votd.example)}')" title="Dengarkan pelafalan" class="p-1.5 rounded-lg bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300 hover:bg-sky-200 transition active:scale-95">
                   <i data-lucide="volume-2" class="w-4 h-4"></i>
                 </button>
               </div>
@@ -2799,8 +3093,11 @@
                 <span class="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${escapeHtml(votd.pos)}</span>
               </div>
               <p class="text-sm font-semibold text-orange-600 dark:text-orange-400 mt-1">Artinya: ${escapeHtml(votd.meaning)}</p>
-              <p class="text-xs text-slate-600 dark:text-slate-300 mt-2 bg-slate-50 dark:bg-slate-800/70 p-2.5 rounded-xl">
-                "${escapeHtml(votd.example)}"
+              <p class="text-xs text-slate-600 dark:text-slate-300 mt-2 bg-slate-50 dark:bg-slate-800/70 p-2.5 rounded-xl flex items-center justify-between gap-2">
+                <span>"${escapeHtml(votd.example)}"</span>
+                <button onclick="speakFromEncoded('${encodeSpeechAttr(votd.example)}')" title="Dengarkan contoh kalimat" class="shrink-0 p-1 rounded-md hover:bg-slate-200 dark:hover:bg-slate-700 text-sky-600">
+                  <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
+                </button>
               </p>
             </div>
           </div>
@@ -2872,7 +3169,7 @@
           </div>
           <div class="flex items-center gap-2">
             <span class="text-slate-700 dark:text-slate-200 font-medium">${escapeHtml(item.id)}</span>
-            <button onclick="speakEnglish(${JSON.stringify(item.en)})" title="Dengarkan" class="p-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 text-sky-600">
+            <button onclick="speakFromEncoded('${encodeSpeechAttr(item.en)}')" title="Dengarkan" class="p-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 text-sky-600 active:scale-95">
               <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
             </button>
           </div>
@@ -2919,6 +3216,7 @@
                     src="${escapeHtml(t.photo)}"
                     alt="${escapeHtml(t.name)}"
                     loading="lazy"
+                    onerror="this.onerror=null;this.src='https://placehold.co/600x400/0f294a/ffffff?text=${encodeURIComponent(t.name)}';"
                     class="w-full h-full object-cover object-top"
                   />
                 </div>
@@ -2962,7 +3260,12 @@
             <button onclick="closeModal()" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
           </div>
           <div class="flex items-center gap-4">
-            <img src="${escapeHtml(teacher.photo)}" alt="${escapeHtml(teacher.name)}" class="w-16 h-16 rounded-2xl object-cover object-top border border-slate-200 dark:border-slate-700 shrink-0" />
+            <img
+              src="${escapeHtml(teacher.photo)}"
+              alt="${escapeHtml(teacher.name)}"
+              onerror="this.onerror=null;this.src='https://placehold.co/200x200/0f294a/ffffff?text=Guru';"
+              class="w-16 h-16 rounded-2xl object-cover object-top border border-slate-200 dark:border-slate-700 shrink-0"
+            />
             <div>
               <p class="text-sm font-extrabold text-navy-900 dark:text-white">${escapeHtml(teacher.name)}</p>
               <p class="text-xs text-orange-600 dark:text-orange-400 font-semibold">${escapeHtml(teacher.role)} • SMP Negeri 1 Tlogomulyo</p>
@@ -3291,7 +3594,7 @@
                       (ex) => `
                     <li class="flex items-start justify-between gap-2 text-xs sm:text-sm font-semibold text-navy-900 dark:text-white">
                       <span>${escapeHtml(ex)}</span>
-                      <button onclick="speakEnglish(${JSON.stringify(ex)})" title="Dengarkan pelafalan" class="shrink-0 p-1.5 rounded-lg bg-white dark:bg-slate-800 text-sky-600 hover:bg-sky-100 transition">
+                      <button onclick="speakFromEncoded('${encodeSpeechAttr(ex)}')" title="Dengarkan pelafalan" class="shrink-0 p-1.5 rounded-lg bg-white dark:bg-slate-800 text-sky-600 hover:bg-sky-100 transition active:scale-95">
                         <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
                       </button>
                     </li>
@@ -3337,7 +3640,7 @@
                         <td class="py-2.5 px-3 text-xs text-slate-500">${escapeHtml(v.phonetic)}</td>
                         <td class="py-2.5 px-3 text-slate-700 dark:text-slate-200">${escapeHtml(v.meaning)}</td>
                         <td class="py-2.5 pl-2 text-right">
-                          <button onclick="speakEnglish(${JSON.stringify(v.word)})" class="p-1.5 rounded-lg bg-sky-50 dark:bg-slate-800 text-sky-600 hover:bg-sky-100">
+                          <button onclick="speakFromEncoded('${encodeSpeechAttr(v.word)}')" title="Dengarkan pelafalan kosakata" class="p-1.5 rounded-lg bg-sky-50 dark:bg-slate-800 text-sky-600 hover:bg-sky-100 active:scale-95">
                             <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
                           </button>
                         </td>
@@ -3365,26 +3668,44 @@
 
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div class="lg:col-span-6 bg-white dark:bg-slate-900 rounded-2xl p-6 shadow-card border border-slate-100 dark:border-slate-800 space-y-3">
-              <div class="flex items-center justify-between">
+              <div class="flex items-center justify-between gap-2">
                 <h2 class="text-base font-extrabold text-navy-900 dark:text-white flex items-center gap-2">
                   <i data-lucide="messages-square" class="w-4 h-4 text-sky-500"></i>
                   <span>9. Contoh Percakapan (Dialogue)</span>
                 </h2>
-                <button
-                  onclick="speakEnglish(${JSON.stringify(ch.dialogue.map((d) => d.line).join(' '))})"
-                  class="text-xs font-bold px-2.5 py-1 rounded-lg bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300 flex items-center gap-1"
-                >
-                  <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
-                  <span>Putar Dialog</span>
-                </button>
+                <div class="flex items-center gap-1.5">
+                  <button
+                    onclick="speakDialogueByChapter('${gKey}', '${ch.id}')"
+                    class="text-xs font-bold px-2.5 py-1 rounded-lg bg-sky-100 hover:bg-sky-200 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300 flex items-center gap-1 transition active:scale-95"
+                  >
+                    <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
+                    <span>Putar Dialog</span>
+                  </button>
+                  <button
+                    onclick="stopAllAudio()"
+                    title="Hentikan suara"
+                    class="text-xs font-bold px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition"
+                  >
+                    <i data-lucide="square" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
               </div>
               <div class="space-y-2.5">
                 ${ch.dialogue
                   .map(
                     (d, idx) => `
-                  <div class="p-3 rounded-xl ${idx % 2 === 0 ? 'bg-sky-50/80 dark:bg-slate-800/80' : 'bg-slate-50 dark:bg-slate-800/40'}">
-                    <p class="text-xs font-extrabold text-orange-600 dark:text-orange-400">${escapeHtml(d.speaker)}</p>
-                    <p class="text-xs sm:text-sm text-slate-800 dark:text-slate-100 mt-0.5">${escapeHtml(d.line)}</p>
+                  <div class="p-3 rounded-xl flex items-start justify-between gap-2 ${idx % 2 === 0 ? 'bg-sky-50/80 dark:bg-slate-800/80' : 'bg-slate-50 dark:bg-slate-800/40'}">
+                    <div>
+                      <p class="text-xs font-extrabold text-orange-600 dark:text-orange-400">${escapeHtml(d.speaker)}</p>
+                      <p class="text-xs sm:text-sm text-slate-800 dark:text-slate-100 mt-0.5">${escapeHtml(d.line)}</p>
+                    </div>
+                    <button
+                      onclick="speakFromEncoded('${encodeSpeechAttr(d.line)}', 0.92, ${idx % 2 === 0 ? 1.06 : 0.94})"
+                      title="Dengarkan baris ini"
+                      class="shrink-0 p-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 text-sky-600 hover:bg-sky-100 transition active:scale-95"
+                    >
+                      <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
+                    </button>
                   </div>
                 `
                   )
@@ -3393,18 +3714,27 @@
             </div>
 
             <div class="lg:col-span-6 bg-white dark:bg-slate-900 rounded-2xl p-6 shadow-card border border-slate-100 dark:border-slate-800 space-y-3">
-              <div class="flex items-center justify-between">
+              <div class="flex items-center justify-between gap-2">
                 <h2 class="text-base font-extrabold text-navy-900 dark:text-white flex items-center gap-2">
                   <i data-lucide="book-open" class="w-4 h-4 text-orange-500"></i>
                   <span>10. Reading Practice</span>
                 </h2>
-                <button
-                  onclick="speakEnglish(${JSON.stringify(ch.reading.passage)})"
-                  class="text-xs font-bold px-2.5 py-1 rounded-lg bg-orange-100 dark:bg-orange-900/50 text-orange-700 dark:text-orange-300 flex items-center gap-1"
-                >
-                  <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
-                  <span>Bacakan Teks</span>
-                </button>
+                <div class="flex items-center gap-1.5">
+                  <button
+                    onclick="speakFromEncoded('${encodeSpeechAttr(ch.reading.title + '. ' + ch.reading.passage)}', 0.9)"
+                    class="text-xs font-bold px-2.5 py-1 rounded-lg bg-orange-100 hover:bg-orange-200 dark:bg-orange-900/50 text-orange-700 dark:text-orange-300 flex items-center gap-1 transition active:scale-95"
+                  >
+                    <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
+                    <span>Bacakan Teks</span>
+                  </button>
+                  <button
+                    onclick="stopAllAudio()"
+                    title="Hentikan suara"
+                    class="text-xs font-bold px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition"
+                  >
+                    <i data-lucide="square" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
               </div>
               <h3 class="text-sm font-extrabold text-navy-900 dark:text-sky-300">${escapeHtml(ch.reading.title)}</h3>
               <p class="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">${escapeHtml(ch.reading.passage)}</p>
@@ -3522,9 +3852,11 @@
       const idx = rec.completedChapters.indexOf(chapterId);
       if (idx >= 0) {
         rec.completedChapters.splice(idx, 1);
+        playSfx('click');
         showToast('Status selesai chapter dibatalkan.', 'info');
       } else {
         rec.completedChapters.push(chapterId);
+        playSfx('complete');
         showToast('Selamat! Materi chapter ditandai selesai.', 'success');
       }
       saveState();
@@ -3735,6 +4067,7 @@
     }
 
     function selectChapterQuizOption(chapterId, qIdx, optIdx) {
+      playSfx('select');
       runtimeUI.quizSelections[qIdx] = optIdx;
       const rec = ensureCurrentStudentRecord();
       rec.draftAnswers[chapterId] = { ...runtimeUI.quizSelections };
@@ -3792,6 +4125,7 @@
       delete rec.draftAnswers[chapterId];
       saveState();
       updateHeaderAndSidebarBadges();
+      playSfx('success');
 
       runtimeUI.quizSubmittedResult = {
         studentName: rec.name,
@@ -4024,6 +4358,7 @@
     }
 
     function selectAssessmentOption(gradeKey, qIdx, optIdx) {
+      playSfx('select');
       runtimeUI.assessSelections[qIdx] = optIdx;
       const rec = ensureCurrentStudentRecord();
       rec.draftAnswers[`assess_${gradeKey}`] = { ...runtimeUI.assessSelections };
@@ -4060,6 +4395,7 @@
       });
       delete rec.draftAnswers[`assess_${gradeKey}`];
       saveState();
+      playSfx('success');
 
       runtimeUI.assessSubmittedResult = {
         score,
@@ -4102,6 +4438,7 @@
                     src="${escapeHtml(item.photoUrl)}"
                     alt="${escapeHtml(item.title)}"
                     loading="lazy"
+                    onerror="this.onerror=null;this.src='https://placehold.co/800x500/0f294a/ffffff?text=${encodeURIComponent(item.title)}';"
                     class="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                   />
                   <span class="absolute top-3 left-3 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-navy-900/80 text-white backdrop-blur-xs">
@@ -4148,7 +4485,12 @@
           </div>
 
           <div class="rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 max-h-[380px] flex items-center justify-center">
-            <img src="${escapeHtml(item.photoUrl)}" alt="${escapeHtml(item.title)}" class="w-full max-h-[380px] object-cover" />
+            <img
+              src="${escapeHtml(item.photoUrl)}"
+              alt="${escapeHtml(item.title)}"
+              onerror="this.onerror=null;this.src='https://placehold.co/800x500/0f294a/ffffff?text=${encodeURIComponent(item.title)}';"
+              class="w-full max-h-[380px] object-cover"
+            />
           </div>
 
           <div>
@@ -4625,10 +4967,20 @@
     window.addEventListener('DOMContentLoaded', () => {
       ensureCurrentStudentRecord();
       applyTheme();
+      updateAudioMasterUI();
       updateHeaderAndSidebarBadges();
       renderBreadcrumb();
       renderCurrentView();
       refreshIcons();
+
+      const unlockAudioOnce = () => {
+        getAudioContext();
+        loadEnglishVoices();
+        document.removeEventListener('pointerdown', unlockAudioOnce);
+        document.removeEventListener('keydown', unlockAudioOnce);
+      };
+      document.addEventListener('pointerdown', unlockAudioOnce, { once: true });
+      document.addEventListener('keydown', unlockAudioOnce, { once: true });
 
       setTimeout(() => {
         const pre = document.getElementById('preloader');
